@@ -232,6 +232,29 @@ describe('OneDriveTransport', () => {
     await expect(transport.deleteAll('notes')).resolves.toBeUndefined();
   });
 
+  it.each([
+    ['lookup', 401, 204],
+    ['delete', 200, 423],
+  ])(
+    'deleteAll reports a refused %s',
+    async (_step, lookupStatus, deleteStatus) => {
+      server.use(
+        http.get(endpoint('/me/drive/special/approot:/notes'), () =>
+          HttpResponse.json({ id: 'dir-id' }, { status: lookupStatus }),
+        ),
+
+        http.delete(
+          endpoint('/me/drive/items/dir-id'),
+          () => new HttpResponse(null, { status: deleteStatus }),
+        ),
+      );
+
+      await expect(
+        new OneDriveTransport(tokenProvider).deleteAll('notes'),
+      ).rejects.toThrow('OneDrive deleteAll failed');
+    },
+  );
+
   it('ignores hard deletes when file and directory IDs are absent', async () => {
     server.use(
       http.get(

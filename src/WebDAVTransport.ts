@@ -121,8 +121,10 @@ export class WebDAVTransport implements BlobSyncTransport {
 
     try {
       await this.client.deleteFile(`${BASE_PATH}/${storeName}`);
-    } catch {
-      // Ignore if already gone
+    } catch (error: unknown) {
+      if ((error as { status?: number } | undefined)?.status !== 404) {
+        throw error;
+      }
     }
   }
 

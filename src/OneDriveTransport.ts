@@ -137,10 +137,14 @@ export class OneDriveTransport implements BlobSyncTransport {
       return;
     }
 
-    await request(`${GRAPH_BASE}/me/drive/items/${dirId}`, {
+    const response = await request(`${GRAPH_BASE}/me/drive/items/${dirId}`, {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${token}` },
     });
+
+    if (!response.ok && response.status !== 404) {
+      throw new Error(`OneDrive deleteAll failed: ${response.status}`);
+    }
   }
 
   async count(storeName: string): Promise<number> {
@@ -282,8 +286,12 @@ export class OneDriveTransport implements BlobSyncTransport {
       headers: { Authorization: `Bearer ${token}` },
     });
 
-    if (!response.ok) {
+    if (response.status === 404) {
       return null;
+    }
+
+    if (!response.ok) {
+      throw new Error(`OneDrive deleteAll failed: ${response.status}`);
     }
 
     const item = (await response.json()) as { id: string };
