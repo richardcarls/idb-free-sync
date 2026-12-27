@@ -79,7 +79,8 @@ export interface SyncTransport {
   delete(storeName: string, syncKey: string, soft?: boolean): Promise<void>;
 
   /**
-   * Deletes all items in a store directory.
+   * Deletes all items in a store directory. A hard delete rejects when the
+   * provider refuses it; a missing store counts as deleted.
    *
    * @param storeName - the IndexedDB store name / transport folder
    * @param soft - whether to mark items as deleted instead of removing them

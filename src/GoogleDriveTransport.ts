@@ -129,11 +129,15 @@ export class GoogleDriveTransport implements BlobSyncTransport {
         ),
       );
     } else {
-      const folder = await this.getDriveFolder(storeName);
+      // Concurrent first uploads can leave several folders with one name.
+      const folders = await this.listFiles(
+        `name = '${storeName}' and mimeType = 'application/vnd.google-apps.folder'`,
+      );
 
-      if (folder?.id) {
-        await this.driveFetch(`/files/${folder.id}`, { method: 'DELETE' });
-        this.folderPromises.delete(storeName);
+      this.folderPromises.delete(storeName);
+
+      for (const { id } of folders) {
+        await this.driveFetch(`/files/${id}`, { method: 'DELETE' });
       }
     }
   }

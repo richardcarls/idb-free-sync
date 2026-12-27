@@ -56,9 +56,11 @@ beforeEach(() => {
       let files: FakeFile[] = [];
 
       if (nameMatch) {
-        const folder = findFolderByName(nameMatch[1]);
-
-        files = folder ? [folder] : [];
+        files = drive.filter(
+          (f) =>
+            f.mimeType === 'application/vnd.google-apps.folder' &&
+            f.name === nameMatch[1],
+        );
       } else if (parentMatch) {
         files = drive.filter((f) => f.parents?.includes(parentMatch[1]));
       }
@@ -259,6 +261,19 @@ describe('GoogleDriveTransport', () => {
 
     await transport.deleteAll('notes');
     expect(await transport.list('notes')).toEqual([]);
+  });
+
+  it('deleteAll removes every folder with a duplicate name', async () => {
+    drive = ['folder-a', 'folder-b'].map((id) => ({
+      id,
+      name: 'notes',
+      mimeType: 'application/vnd.google-apps.folder',
+      parents: ['appDataFolder'],
+    }));
+
+    await new GoogleDriveTransport(tokenProvider).deleteAll('notes');
+
+    expect(drive).toEqual([]);
   });
 
   it('counts records in a store', async () => {

@@ -101,8 +101,21 @@ describe('WebDAVTransport', () => {
     ).resolves.toBeUndefined();
     await expect(transport.delete('notes', 'a.json')).resolves.toBeUndefined();
     await expect(transport.deleteAll('notes', true)).resolves.toBeUndefined();
-    await expect(transport.deleteAll('notes')).resolves.toBeUndefined();
     expect(await transport.count('notes')).toBe(1);
+  });
+
+  it('deleteAll ignores a missing store and reports a refused delete', async () => {
+    const transport = new WebDAVTransport({ url: 'https://dav.example' });
+
+    client.deleteFile.mockRejectedValueOnce(
+      Object.assign(new Error('Not Found'), { status: 404 }),
+    );
+    await expect(transport.deleteAll('notes')).resolves.toBeUndefined();
+
+    client.deleteFile.mockRejectedValueOnce(
+      Object.assign(new Error('Forbidden'), { status: 403 }),
+    );
+    await expect(transport.deleteAll('notes')).rejects.toThrow('Forbidden');
   });
 
   it('putBlob ensures blob directory, uploads, and maps metadata', async () => {
