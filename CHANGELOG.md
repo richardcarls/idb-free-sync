@@ -1,5 +1,13 @@
 # @rcarls/idb-free-sync
 
+## 0.10.2
+
+### Patch Changes
+
+- 323578f: Report a failed `deleteAll` on OneDrive and WebDAV instead of ignoring it, and
+  delete every Google Drive folder that shares the store's name. A store that
+  doesn't exist still counts as deleted.
+
 ## 0.10.1
 
 ### Patch Changes
