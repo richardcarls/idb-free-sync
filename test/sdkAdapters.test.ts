@@ -67,6 +67,28 @@ describe('SDK adapters', () => {
     expect(delays).toEqual([500]);
   });
 
+  it('retries write contention but not other conflicts', async () => {
+    const conflict = (summary: string) => ({
+      status: 409,
+      error: { error_summary: summary },
+    });
+    const notFound = conflict('path_lookup/not_found/..');
+    const request = vi
+      .fn()
+      .mockRejectedValueOnce(conflict('too_many_write_operations/..'))
+      .mockResolvedValueOnce('ok')
+      .mockRejectedValueOnce(notFound);
+    const client = createRateLimitRetry({
+      gate: { wait: () => Promise.resolve() },
+      now: () => 0,
+      sleep: () => Promise.resolve(),
+    })({ request });
+
+    await expect(client.request()).resolves.toBe('ok');
+    await expect(client.request()).rejects.toBe(notFound);
+    expect(request).toHaveBeenCalledTimes(3);
+  });
+
   it('honors Retry-After and preserves the method receiver', async () => {
     const delays: number[] = [];
     let now = 0;
