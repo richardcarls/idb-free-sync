@@ -3,7 +3,10 @@ import { type Dropbox, type files } from 'dropbox';
 import { type SyncFileInfo } from './SyncTransport';
 import { type BlobSyncTransport } from './BlobSyncTransport';
 import { type TokenProvider } from './TokenProvider';
-import { createDropboxClient } from './internal/dropboxAdapter';
+import {
+  createDropboxClient,
+  isDeletePathNotFound,
+} from './internal/dropboxAdapter';
 
 // App-folder tokens already root requests at /Apps/RecipeTome.
 const APP_PATH = '';
@@ -157,7 +160,13 @@ export class DropboxTransport implements BlobSyncTransport {
 
     const client = await this.getClient();
 
-    await client.filesDeleteV2({ path: `${APP_PATH}/${storeName}` });
+    try {
+      await client.filesDeleteV2({ path: `${APP_PATH}/${storeName}` });
+    } catch (error: unknown) {
+      if (!isDeletePathNotFound(error)) {
+        throw error;
+      }
+    }
   }
 
   async count(storeName: string): Promise<number> {

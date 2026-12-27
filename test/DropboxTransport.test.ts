@@ -16,7 +16,8 @@ const { client } = vi.hoisted(() => ({
   },
 }));
 
-vi.mock('../src/internal/dropboxAdapter', () => ({
+vi.mock('../src/internal/dropboxAdapter', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/internal/dropboxAdapter')>()),
   createDropboxClient: vi.fn(() => client),
 }));
 
@@ -181,6 +182,25 @@ describe('DropboxTransport', () => {
     });
 
     expect(await transport.count('notes')).toBe(1);
+  });
+
+  it('deleteAll ignores a missing store and reports other conflicts', async () => {
+    const transport = new DropboxTransport(tokenProvider);
+    const refused = {
+      status: 409,
+      error: { error_summary: 'path_write/no_write_permission/..' },
+    };
+
+    client.filesDeleteV2.mockRejectedValueOnce({
+      status: 409,
+      error: { error_summary: 'path_lookup/not_found/..' },
+    });
+
+    await expect(transport.deleteAll('notes')).resolves.toBeUndefined();
+
+    client.filesDeleteV2.mockRejectedValueOnce(refused);
+
+    await expect(transport.deleteAll('notes')).rejects.toBe(refused);
   });
 
   it('putBlob uploads to the blobs folder and maps metadata', async () => {

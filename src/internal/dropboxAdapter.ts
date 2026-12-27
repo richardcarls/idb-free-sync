@@ -13,14 +13,34 @@ type RateLimitRetryOptions = {
   sleep?: (ms: number) => Promise<void>;
 };
 
-function isRateLimited(
-  err: unknown,
-): err is { status: number; headers?: Headers } {
+type DropboxError = {
+  status: number;
+  headers?: Headers;
+  error?: { error_summary?: string };
+};
+
+function isDropboxError(err: unknown): err is DropboxError {
+  return typeof err === 'object' && err !== null && 'status' in err;
+}
+
+// Dropbox reports every endpoint-specific error as 409, so only the summary
+// tells them apart.
+function hasSummary(err: DropboxError, prefix: string): boolean {
   return (
-    typeof err === 'object' &&
-    err !== null &&
-    'status' in err &&
-    (err as { status: unknown }).status === 429
+    err.status === 409 && !!err.error?.error_summary?.startsWith(`${prefix}/`)
+  );
+}
+
+/** Whether a delete failed because its path doesn't exist. */
+export function isDeletePathNotFound(err: unknown): boolean {
+  return isDropboxError(err) && hasSummary(err, 'path_lookup/not_found');
+}
+
+// Overlapping writes can report contention as 409 instead of 429.
+function isRateLimited(err: unknown): err is DropboxError {
+  return (
+    isDropboxError(err) &&
+    (err.status === 429 || hasSummary(err, 'too_many_write_operations'))
   );
 }
 
