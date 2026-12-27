@@ -14,7 +14,17 @@ type GraphDriveItem = {
   file?: object;
 };
 
-/** Syncs to the OneDrive application folder via Microsoft Graph. */
+type GraphDriveItemPage = {
+  value?: GraphDriveItem[];
+  '@odata.nextLink'?: string;
+};
+
+/**
+ * Syncs to the OneDrive application folder via Microsoft Graph.
+ *
+ * Uploads address files by path, and OneDrive creates the missing store
+ * folder. Graph rejects creating a folder through the `approot` alias.
+ */
 export class OneDriveTransport implements BlobSyncTransport {
   readonly provider = 'onedrive';
   readonly scopes = ['Files.ReadWrite.AppFolder'];
@@ -26,35 +36,8 @@ export class OneDriveTransport implements BlobSyncTransport {
    */
   constructor(private readonly tokenProvider: TokenProvider) {}
 
-  // Cache in-flight creation to close the concurrent check-then-create race.
-  private readonly ensureDirectoryPromises = new Map<string, Promise<void>>();
-
   async list(storeName: string): Promise<SyncFileInfo[]> {
-    const token = await this.tokenProvider();
-    const url = `${GRAPH_BASE}/me/drive/special/approot:/${storeName}:/children?$select=id,name,lastModifiedDateTime,createdDateTime,size,file`;
-    const response = await request(url, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-
-    if (response.status === 404) {
-      return [];
-    }
-
-    if (!response.ok) {
-      throw new Error(`OneDrive list failed: ${response.status}`);
-    }
-
-    const data = (await response.json()) as { value: GraphDriveItem[] };
-
-    return (data.value ?? [])
-      .filter((item) => item.file)
-      .map((item) => ({
-        id: item.id,
-        syncKey: item.name,
-        modified: new Date(item.lastModifiedDateTime),
-        created: new Date(item.createdDateTime),
-        size: item.size,
-      }));
+    return this.listFiles(storeName, 'list');
   }
 
   async get<T>(storeName: string, syncKey: string): Promise<T | undefined> {
@@ -81,10 +64,6 @@ export class OneDriveTransport implements BlobSyncTransport {
     value: T,
   ): Promise<SyncFileInfo> {
     const token = await this.tokenProvider();
-
-    // Ensure parent directory exists
-    await this.ensureDirectory(storeName, token);
-
     const url = `${GRAPH_BASE}/me/drive/special/approot:/${storeName}/${syncKey}:/content`;
     const response = await request(url, {
       method: 'PUT',
@@ -175,9 +154,6 @@ export class OneDriveTransport implements BlobSyncTransport {
     contentType = 'application/octet-stream',
   ): Promise<SyncFileInfo> {
     const token = await this.tokenProvider();
-
-    await this.ensureDirectory(`${storeName}-blobs`, token);
-
     const url = `${GRAPH_BASE}/me/drive/special/approot:/${storeName}-blobs/${blobKey}:/content`;
     const response = await request(url, {
       method: 'PUT',
@@ -222,31 +198,7 @@ export class OneDriveTransport implements BlobSyncTransport {
   }
 
   async listBlobs(storeName: string): Promise<SyncFileInfo[]> {
-    const token = await this.tokenProvider();
-    const url = `${GRAPH_BASE}/me/drive/special/approot:/${storeName}-blobs:/children?$select=id,name,lastModifiedDateTime,createdDateTime,size,file`;
-    const response = await request(url, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-
-    if (response.status === 404) {
-      return [];
-    }
-
-    if (!response.ok) {
-      throw new Error(`OneDrive listBlobs failed: ${response.status}`);
-    }
-
-    const data = (await response.json()) as { value: GraphDriveItem[] };
-
-    return (data.value ?? [])
-      .filter((item) => item.file)
-      .map((item) => ({
-        id: item.id,
-        syncKey: item.name,
-        modified: new Date(item.lastModifiedDateTime),
-        created: new Date(item.createdDateTime),
-        size: item.size,
-      }));
+    return this.listFiles(`${storeName}-blobs`, 'listBlobs');
   }
 
   async deleteBlob(storeName: string, blobKey: string): Promise<void> {
@@ -263,41 +215,43 @@ export class OneDriveTransport implements BlobSyncTransport {
     });
   }
 
-  private ensureDirectory(name: string, token: string): Promise<void> {
-    let promise = this.ensureDirectoryPromises.get(name);
+  private async listFiles(
+    folder: string,
+    operation: string,
+  ): Promise<SyncFileInfo[]> {
+    const token = await this.tokenProvider();
+    const items: GraphDriveItem[] = [];
+    let url: string | undefined =
+      `${GRAPH_BASE}/me/drive/special/approot:/${folder}:/children?$select=id,name,lastModifiedDateTime,createdDateTime,size,file`;
 
-    if (!promise) {
-      promise = this.createDirectory(name, token).catch((error: unknown) => {
-        this.ensureDirectoryPromises.delete(name);
-
-        throw error;
+    while (url) {
+      const response = await request(url, {
+        headers: { Authorization: `Bearer ${token}` },
       });
-      this.ensureDirectoryPromises.set(name, promise);
+
+      if (response.status === 404) {
+        return [];
+      }
+
+      if (!response.ok) {
+        throw new Error(`OneDrive ${operation} failed: ${response.status}`);
+      }
+
+      const page = (await response.json()) as GraphDriveItemPage;
+
+      items.push(...(page.value ?? []));
+      url = page['@odata.nextLink'];
     }
 
-    return promise;
-  }
-
-  private async createDirectory(name: string, token: string): Promise<void> {
-    const url = `${GRAPH_BASE}/me/drive/special/approot/children`;
-
-    const response = await request(url, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        name,
-        folder: {},
-        // Prevent concurrent creates from producing renamed duplicates.
-        '@microsoft.graph.conflictBehavior': 'fail',
-      }),
-    });
-
-    if (!response.ok && response.status !== 409) {
-      throw new Error(`OneDrive ensure directory failed: ${response.status}`);
-    }
+    return items
+      .filter((item) => item.file)
+      .map((item) => ({
+        id: item.id,
+        syncKey: item.name,
+        modified: new Date(item.lastModifiedDateTime),
+        created: new Date(item.createdDateTime),
+        size: item.size,
+      }));
   }
 
   private async getFileId(

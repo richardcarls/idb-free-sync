@@ -35,6 +35,8 @@ yarn build
 Tests must remain deterministic and must not require cloud-provider credentials
 or make real provider requests. See [TESTING.md](./TESTING.md).
 
+For Changesets and npm publication, follow [RELEASING.md](RELEASING.md).
+
 ## Pull Requests
 
 - Keep changes focused and avoid unrelated refactors.

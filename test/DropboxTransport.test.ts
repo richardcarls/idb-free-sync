@@ -9,6 +9,7 @@ import {
 const { client } = vi.hoisted(() => ({
   client: {
     filesListFolder: vi.fn(),
+    filesListFolderContinue: vi.fn(),
     filesDownload: vi.fn(),
     filesUpload: vi.fn(),
     filesDeleteV2: vi.fn(),
@@ -86,6 +87,31 @@ describe('DropboxTransport', () => {
     client.filesListFolder.mockRejectedValueOnce(networkError);
     await expect(transport.list('notes')).rejects.toBe(networkError);
   });
+
+  it.each(['list', 'listBlobs'] as const)(
+    '%s follows every page of a folder',
+    async (method) => {
+      const entry = (name: string) => ({ '.tag': 'file', id: name, name });
+
+      client.filesListFolder.mockResolvedValueOnce({
+        result: { entries: [entry('a.json')], has_more: true, cursor: 'next' },
+      });
+
+      client.filesListFolderContinue.mockResolvedValueOnce({
+        result: { entries: [entry('b.json')], has_more: false, cursor: 'end' },
+      });
+
+      const files = await new DropboxTransport(() => Promise.resolve('token'))[
+        method
+      ]('notes');
+
+      expect(files.map((file) => file.syncKey)).toEqual(['a.json', 'b.json']);
+
+      expect(client.filesListFolderContinue).toHaveBeenCalledWith({
+        cursor: 'next',
+      });
+    },
+  );
 
   it('downloads JSON and treats download failures as missing', async () => {
     client.filesDownload.mockResolvedValueOnce({
