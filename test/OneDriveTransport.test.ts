@@ -101,10 +101,6 @@ describe('OneDriveTransport', () => {
         () => new HttpResponse(null, { status: 500 }),
       ),
 
-      http.post(endpoint('/me/drive/special/approot/children'), () =>
-        HttpResponse.json({}),
-      ),
-
       http.put(
         endpoint('/me/drive/special/approot:/notes/a.json:/content'),
         () => new HttpResponse(null, { status: 500 }),
@@ -124,19 +120,10 @@ describe('OneDriveTransport', () => {
     );
   });
 
-  it('puts JSON after ensuring the directory', async () => {
+  it('puts JSON at the record path', async () => {
     const requests: Request[] = [];
 
     server.use(
-      http.post(
-        endpoint('/me/drive/special/approot/children'),
-        ({ request }) => {
-          requests.push(request);
-
-          return HttpResponse.json({});
-        },
-      ),
-
       http.put(
         endpoint('/me/drive/special/approot:/notes/a.json:/content'),
         ({ request }) => {
@@ -157,100 +144,56 @@ describe('OneDriveTransport', () => {
 
     expectSyncFileInfo(result, 'a.json');
 
-    expect(await requests[0].json()).toMatchObject({
-      name: 'notes',
-      '@microsoft.graph.conflictBehavior': 'fail',
-    });
-
-    expect(await requests[1].json()).toEqual({ id: 'a' });
+    expect(await requests[0].json()).toEqual({ id: 'a' });
   });
 
-  it('ensures a directory at most once per store, across many puts', async () => {
-    let ensureDirectoryCalls = 0;
+  it('uploads by path without a separate folder request', async () => {
+    const requests: string[] = [];
 
     server.use(
-      http.post(endpoint('/me/drive/special/approot/children'), () => {
-        ensureDirectoryCalls += 1;
+      http.post(/graph\.microsoft\.com/, ({ request }) => {
+        requests.push(`POST ${request.url}`);
 
-        return HttpResponse.json({});
+        return new HttpResponse(null, { status: 400 });
       }),
 
-      http.put(
-        endpoint('/me/drive/special/approot:/notes/a.json:/content'),
-        () => HttpResponse.json(item),
-      ),
+      http.put(/graph\.microsoft\.com/, ({ request }) => {
+        requests.push(`PUT ${request.url}`);
 
-      http.put(
-        endpoint('/me/drive/special/approot:/notes-blobs/img.jpg:/content'),
-        () => HttpResponse.json({ ...item, name: 'img.jpg' }),
-      ),
+        return HttpResponse.json(item);
+      }),
     );
 
     const transport = new OneDriveTransport(tokenProvider);
 
-    await transport.put('notes', 'a.json', { id: 'a' });
     await transport.put('notes', 'a.json', { id: 'a' });
     await transport.putBlob('notes', 'img.jpg', new Blob(['img']));
 
-    expect(ensureDirectoryCalls).toBe(2);
+    expect(requests).toEqual([
+      `PUT ${graph}/me/drive/special/approot:/notes/a.json:/content`,
+      `PUT ${graph}/me/drive/special/approot:/notes-blobs/img.jpg:/content`,
+    ]);
   });
 
-  it('ensures a directory once even when concurrent puts race the same store', async () => {
-    let ensureDirectoryCalls = 0;
+  it.each([
+    ['list', 'notes'],
+    ['listBlobs', 'notes-blobs'],
+  ] as const)('%s follows every page of a folder', async (method, folder) => {
+    const nextLink = `${graph}/me/drive/items/folder/children?$skiptoken=next`;
 
     server.use(
-      http.post(endpoint('/me/drive/special/approot/children'), () => {
-        ensureDirectoryCalls += 1;
+      http.get(endpoint(`/me/drive/special/approot:/${folder}:/children`), () =>
+        HttpResponse.json({ value: [item], '@odata.nextLink': nextLink }),
+      ),
 
-        return HttpResponse.json({});
-      }),
-
-      http.put(
-        /^https:\/\/graph\.microsoft\.com\/v1\.0\/me\/drive\/special\/approot:\/notes\/.+:\/content$/,
-        () => HttpResponse.json(item),
+      http.get(endpoint('/me/drive/items/folder/children'), () =>
+        HttpResponse.json({ value: [{ ...item, id: '2', name: 'b.json' }] }),
       ),
     );
 
-    const transport = new OneDriveTransport(tokenProvider);
+    const files = await new OneDriveTransport(tokenProvider)[method]('notes');
 
-    await Promise.all(
-      ['a.json', 'b.json', 'c.json', 'd.json', 'e.json', 'f.json'].map((key) =>
-        transport.put('notes', key, { id: key }),
-      ),
-    );
-
-    expect(ensureDirectoryCalls).toBe(1);
-  });
-
-  it('retries directory creation after a failed request', async () => {
-    let ensureDirectoryCalls = 0;
-
-    server.use(
-      http.post(endpoint('/me/drive/special/approot/children'), () => {
-        ensureDirectoryCalls += 1;
-
-        return ensureDirectoryCalls === 1
-          ? new HttpResponse(null, { status: 500 })
-          : new HttpResponse(null, { status: 409 });
-      }),
-
-      http.put(
-        endpoint('/me/drive/special/approot:/notes/a.json:/content'),
-        () => HttpResponse.json(item),
-      ),
-    );
-
-    const transport = new OneDriveTransport(tokenProvider);
-
-    await expect(transport.put('notes', 'a.json', {})).rejects.toThrow(
-      'ensure directory failed: 500',
-    );
-
-    await expect(transport.put('notes', 'a.json', {})).resolves.toMatchObject({
-      syncKey: 'a.json',
-    });
-
-    expect(ensureDirectoryCalls).toBe(2);
+    expect(files.map((file) => file.syncKey)).toEqual(['a.json', 'b.json']);
   });
 
   it('soft deletes and hard deletes records and stores', async () => {
@@ -258,10 +201,6 @@ describe('OneDriveTransport', () => {
       http.get(
         endpoint('/me/drive/special/approot:/notes/a.json:/content'),
         () => HttpResponse.json({ id: 'a' }),
-      ),
-
-      http.post(endpoint('/me/drive/special/approot/children'), () =>
-        HttpResponse.json({}),
       ),
 
       http.put(
@@ -312,14 +251,10 @@ describe('OneDriveTransport', () => {
     await expect(transport.deleteAll('notes')).resolves.toBeUndefined();
   });
 
-  it('putBlob ensures blob directory and uploads binary content', async () => {
+  it('putBlob uploads binary content', async () => {
     const blobItem = { ...item, name: 'img.jpg' };
 
     server.use(
-      http.post(endpoint('/me/drive/special/approot/children'), () =>
-        HttpResponse.json({}),
-      ),
-
       http.put(
         endpoint('/me/drive/special/approot:/notes-blobs/img.jpg:/content'),
         () => HttpResponse.json(blobItem),
@@ -427,10 +362,6 @@ describe('OneDriveTransport', () => {
 
   it('throws for putBlob, getBlob, and listBlobs server errors', async () => {
     server.use(
-      http.post(endpoint('/me/drive/special/approot/children'), () =>
-        HttpResponse.json({}),
-      ),
-
       http.put(
         endpoint('/me/drive/special/approot:/notes-blobs/img.jpg:/content'),
         () => new HttpResponse(null, { status: 500 }),
@@ -472,10 +403,6 @@ describe('OneDriveTransport', () => {
       http.get(
         endpoint('/me/drive/special/approot:/notes/a.json:/content'),
         () => HttpResponse.json({ id: 'a', title: 'A' }),
-      ),
-
-      http.post(endpoint('/me/drive/special/approot/children'), () =>
-        HttpResponse.json({}),
       ),
 
       http.put(

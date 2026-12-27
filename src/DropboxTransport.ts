@@ -20,6 +20,24 @@ export class DropboxTransport implements BlobSyncTransport {
    */
   constructor(private readonly tokenProvider: TokenProvider) {}
 
+  private async listEntries(
+    client: Dropbox,
+    path: string,
+  ): Promise<files.ListFolderResult['entries']> {
+    let { result } = await client.filesListFolder({ path });
+    const entries = [...(result.entries ?? [])];
+
+    while (result.has_more) {
+      ({ result } = await client.filesListFolderContinue({
+        cursor: result.cursor,
+      }));
+
+      entries.push(...(result.entries ?? []));
+    }
+
+    return entries;
+  }
+
   private async getClient(): Promise<Dropbox> {
     return createDropboxClient(await this.tokenProvider());
   }
@@ -29,9 +47,9 @@ export class DropboxTransport implements BlobSyncTransport {
 
     try {
       const client = await this.getClient();
-      const response = await client.filesListFolder({ path });
+      const entries = await this.listEntries(client, path);
 
-      return (response.result.entries ?? [])
+      return entries
         .filter((e): e is files.FileMetadataReference => e['.tag'] === 'file')
         .map((file) => ({
           id: file.id,
@@ -190,9 +208,9 @@ export class DropboxTransport implements BlobSyncTransport {
     const client = await this.getClient();
 
     try {
-      const response = await client.filesListFolder({ path });
+      const entries = await this.listEntries(client, path);
 
-      return (response.result.entries ?? [])
+      return entries
         .filter((e): e is files.FileMetadataReference => e['.tag'] === 'file')
         .map((file) => ({
           id: file.id,
