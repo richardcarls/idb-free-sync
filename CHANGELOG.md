@@ -1,5 +1,13 @@
 # @rcarls/idb-free-sync
 
+## 0.10.3
+
+### Patch Changes
+
+- d300509: Treat a Dropbox store that doesn't exist as deleted in `deleteAll` instead of
+  failing with a 409, and retry Dropbox requests refused because of overlapping
+  writes.
+
 ## 0.10.2
 
 ### Patch Changes
